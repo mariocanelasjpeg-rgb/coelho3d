@@ -1,0 +1,232 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>RawBit Bunny — 3D</title>
+<style>
+  html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+  #container{width:100%;height:100vh;display:flex;align-items:center;justify-content:center;background:transparent}
+  canvas{display:block}
+</style>
+</head>
+<body>
+<div id="container"></div>
+
+<!-- three.js (CDN) -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+
+<script>
+/* ============================
+   TEXTURES (já com os teus links)
+   Se algum link não carregar, vê nota abaixo.
+   ============================ */
+const TEXTURE_URLS = {
+  head: "https://drive.google.com/uc?export=download&id=1G7WYrHobt6me4T8J_pQkcL5oWz-9Hpa8",
+  earL: "https://drive.google.com/uc?export=download&id=1cUoWrCR3qVtMwxVXidsxg_xEa69pnwA3",
+  earR: "https://drive.google.com/uc?export=download&id=1jOZKTCgaYeTRuQ4W6vImOYscsgDyawGU",
+  innerEarL: "https://drive.google.com/uc?export=download&id=1_XhqX0hgYE51dAvwwjMm7JcY4LrTe0B6",
+  innerEarR: "https://drive.google.com/uc?export=download&id=1TA84VUY46VSqpOPGWzFd59rer7ru4y4E",
+  eyeL: "https://drive.google.com/uc?export=download&id=1rt8qK29Xzeq9n-4k2s_qtWoA_o12MzJm",
+  eyeR: "https://drive.google.com/uc?export=download&id=1J8WsnU_cVJfOYsKPvEteRWvdUGDpspPo",
+  nose: "https://drive.google.com/uc?export=download&id=1ib_UGw7Rqcf6cE0DOI4S_vKOj3fMt6Wq",
+  side_ref: "https://drive.google.com/uc?export=download&id=1YPgQySDZVl9Hb63xWBd4JVndafHYJ487",
+  front_ref: "https://drive.google.com/uc?export=download&id=1ViQDsqKeQcoqwZ7HjnGB8fNgQ7A_buyI"
+};
+
+/* ======= PARÂMETROS (já com as tuas escolhas) =======
+   Giro lateral ≈ 20° (maxYRotRad = 0.35)
+   Orelhas: grande follow-through (earStiffness baixo)
+======================================================*/
+const PARAMS = {
+  headRadius: 0.85,
+  earWidth: 0.46,
+  earHeight: 0.96,
+  earThickness: 0.08,
+  maxYRotRad: 0.35,
+  maxXRotRad: 0.18,
+  headSmooth: 0.12,
+  earStiffness: 0.06,
+  earDamping: 0.06
+};
+
+let scene, camera, renderer, headMesh;
+let mouse = { x: 0, y: 0 };
+init();
+animate();
+
+function init(){
+  const container = document.getElementById('container');
+  scene = new THREE.Scene();
+
+  const size = Math.min(window.innerWidth, 700);
+  camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);
+  camera.position.set(0,0,2.8);
+
+  renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+  renderer.setSize(size, size);
+  renderer.setPixelRatio(window.devicePixelRatio || 1);
+  container.appendChild(renderer.domElement);
+
+  const loader = new THREE.TextureLoader();
+
+  // HEAD (sphere) — flat look using MeshBasicMaterial (no shadows)
+  const headTex = loader.load(TEXTURE_URLS.head);
+  headTex.magFilter = THREE.NearestFilter;
+  headTex.minFilter = THREE.LinearMipMapLinearFilter;
+  const headMat = new THREE.MeshBasicMaterial({ map: headTex, transparent: true });
+  const headGeo = new THREE.SphereGeometry(PARAMS.headRadius, 64, 64);
+  headMesh = new THREE.Mesh(headGeo, headMat);
+  headMesh.rotation.order = 'YXZ';
+  scene.add(headMesh);
+
+  // EARS — thin boxes to preserve thickness when turned
+  const earGeo = new THREE.BoxGeometry(PARAMS.earWidth, PARAMS.earHeight, PARAMS.earThickness);
+  const earMatL = new THREE.MeshBasicMaterial({ map: loader.load(TEXTURE_URLS.earL), transparent: true });
+  const earMatR = new THREE.MeshBasicMaterial({ map: loader.load(TEXTURE_URLS.earR), transparent: true });
+
+  function makeEarMesh(mat){
+    return new THREE.Mesh(earGeo, [
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 }),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 }),
+      mat, mat, mat, mat
+    ]);
+  }
+  const earLMesh = makeEarMesh(earMatL);
+  const earRMesh = makeEarMesh(earMatR);
+
+  // Pivots for ears (they are children of headMesh so they move with head)
+  const earLPivot = new THREE.Object3D();
+  const earRPivot = new THREE.Object3D();
+  earLPivot.position.set(-0.34, 0.58, 0.0);
+  earRPivot.position.set( 0.34, 0.58, 0.0);
+  earLMesh.position.set(-0.12, 0.06, 0);
+  earRMesh.position.set(0.12, 0.06, 0);
+  earLPivot.add(earLMesh);
+  earRPivot.add(earRMesh);
+  headMesh.add(earLPivot);
+  headMesh.add(earRPivot);
+
+  // Inner ear (optional) — drawn on top of ear texture if present
+  // Eyes & nose (flat planes, glued to face)
+  const eyeMatL = new THREE.MeshBasicMaterial({ map: loader.load(TEXTURE_URLS.eyeL), transparent: true });
+  const eyeMatR = new THREE.MeshBasicMaterial({ map: loader.load(TEXTURE_URLS.eyeR), transparent: true });
+  const noseMat  = new THREE.MeshBasicMaterial({ map: loader.load(TEXTURE_URLS.nose), transparent: true });
+
+  const eyeGeo = new THREE.PlaneGeometry(0.16, 0.16);
+  const eyeLMesh = new THREE.Mesh(eyeGeo, eyeMatL);
+  const eyeRMesh = new THREE.Mesh(eyeGeo, eyeMatR);
+  const noseMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.12), noseMat);
+
+  // place them slightly in front of the sphere
+  eyeLMesh.position.set(-0.18, 0.05, PARAMS.headRadius - 0.05);
+  eyeRMesh.position.set( 0.18, 0.05, PARAMS.headRadius - 0.05);
+  noseMesh.position.set( 0.0, -0.05, PARAMS.headRadius - 0.05);
+
+  headMesh.add(eyeLMesh);
+  headMesh.add(eyeRMesh);
+  headMesh.add(noseMesh);
+
+  // Ear physics state
+  earState.left = { ang: -10, vel: 0 };
+  earState.right = { ang: 10, vel: 0 };
+
+  // Event listeners
+  window.addEventListener('mousemove', onMouseMove);
+  window.addEventListener('touchmove', function(e){ if(e.touches && e.touches[0]) onTouch(e.touches[0]); }, {passive:false});
+  window.addEventListener('resize', onResize);
+  onResize();
+}
+
+function onResize(){
+  const size = Math.min(window.innerWidth, 700);
+  renderer.setSize(size, size);
+  camera.aspect = 1;
+  camera.updateProjectionMatrix();
+}
+
+function onMouseMove(e){
+  const rect = renderer.domElement.getBoundingClientRect();
+  const cx = rect.left + rect.width/2;
+  const cy = rect.top + rect.height/2;
+  mouse.x = (e.clientX - cx) / (rect.width/2);
+  mouse.y = (e.clientY - cy) / (rect.height/2);
+}
+
+function onTouch(t){
+  const rect = renderer.domElement.getBoundingClientRect();
+  const cx = rect.left + rect.width/2;
+  const cy = rect.top + rect.height/2;
+  mouse.x = (t.clientX - cx) / (rect.width/2);
+  mouse.y = (t.clientY - cy) / (rect.height/2);
+}
+
+/* simple spring physics for ears */
+const earState = { left:null, right:null };
+function updateEar(earObj, targetDeg, dt){
+  const k = PARAMS.earStiffness;
+  const c = PARAMS.earDamping;
+  const acc = (targetDeg - earObj.ang) * k - earObj.vel * c;
+  earObj.vel += acc * dt * 60;
+  earObj.ang += earObj.vel * dt * 60;
+}
+
+let last = performance.now();
+function animate(now){
+  requestAnimationFrame(animate);
+  const t = now || performance.now();
+  const dt = Math.min(0.06, (t - last)/1000);
+  last = t;
+
+  // Head target rotation from mouse
+  const targetY = THREE.MathUtils.clamp(mouse.x, -1, 1) * PARAMS.maxYRotRad;
+  const targetX = THREE.MathUtils.clamp(mouse.y, -1, 1) * PARAMS.maxXRotRad;
+
+  headMesh.rotation.y += (targetY - headMesh.rotation.y) * PARAMS.headSmooth;
+  headMesh.rotation.x += (targetX - headMesh.rotation.x) * (PARAMS.headSmooth * 0.7);
+
+  // eyes & nose slight parallax
+  const px = headMesh.rotation.y;
+  const py = headMesh.rotation.x;
+  // find planes we added earlier
+  let eyeL=null, eyeR=null, nose=null;
+  headMesh.children.forEach(ch=>{
+    if(ch.type==='Mesh' && ch.geometry.type==='PlaneGeometry'){
+      if(!eyeL) eyeL = ch;
+      else if(!eyeR) eyeR = ch;
+      else nose = ch;
+    }
+  });
+  if(eyeL && eyeR){
+    eyeL.position.x = -0.18 + px * 0.06;
+    eyeR.position.x =  0.18 + px * 0.06;
+    eyeL.position.y =  0.05 + py * -0.04;
+    eyeR.position.y =  0.05 + py * -0.04;
+  }
+  if(nose){
+    nose.position.x = px * 0.03;
+    nose.position.y = -0.05 + py * -0.02;
+  }
+
+  // ear targets & update (inverse to head rotation)
+  const targetDegLeft  = -THREE.MathUtils.radToDeg(headMesh.rotation.y) * 0.9 - 6;
+  const targetDegRight = -THREE.MathUtils.radToDeg(headMesh.rotation.y) * 0.9 + 6;
+
+  updateEar(earState.left, targetDegLeft, dt);
+  updateEar(earState.right, targetDegRight, dt);
+
+  // apply ear pivots (they are Object3D children of headMesh)
+  let earPivotL=null, earPivotR=null;
+  headMesh.children.forEach(ch=>{ if(ch.type==='Object3D'){ if(!earPivotL) earPivotL=ch; else earPivotR=ch; }});
+  if(earPivotL && earPivotR){
+    earPivotL.rotation.z = THREE.MathUtils.degToRad(earState.left.ang);
+    earPivotR.rotation.z = THREE.MathUtils.degToRad(earState.right.ang);
+    earPivotL.position.x = -0.34 + earState.left.ang * 0.0015;
+    earPivotR.position.x =  0.34 + earState.right.ang * 0.0015;
+  }
+
+  renderer.render(scene, camera);
+}
+</script>
+</body>
+</html>
